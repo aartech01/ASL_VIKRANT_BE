@@ -27,6 +27,9 @@ const ChatSyncSchema = new mongoose.Schema(
     // Chat vendor-quote import (routes/chatQuotes.js)
     quotesSyncedUntil: { type: Date, default: null },
     quotesLastRunAt: { type: Date, default: null },
+    // Chat risk detection (routes/chatRisks.js)
+    risksSyncedUntil: { type: Date, default: null },
+    risksLastRunAt: { type: Date, default: null },
   },
   { timestamps: true, _id: false }
 );
