@@ -36,11 +36,11 @@ const RULES = [
     "Name one person to chase the authority, keep a dated log of submissions, and plan the work that depends on it so it can wait.", "Compliance", "High"],
   ["Quality", /\b(crack\w*|leak\w*|seepage|damp\w*|defect\w*|damag\w*|broken|toot\w*|faulty|fault|sagging|rust\w*|corro\w*|poor quality|rework|redo|not level|uneven|kharab)\b/i,
     "Inspect and photograph it, find the cause before covering it up, and get the contractor to fix it at their cost before the next stage.", "Projects", "Medium"],
-  ["Weather", /\b(rain\w*|monsoon|waterlog\w*|flood\w*|storm|baarish|barish|pani bhar)\b/i,
+  ["Weather", /\b(rain\w*|monsoon|waterlog\w*|flood(?!\s*lights?)\w*|storm|baarish|barish|pani bhar)\b/i,
     "Re-sequence to covered or interior work, protect stored material, and keep pumps and tarpaulins on site.", "Projects", "Medium"],
   ["Labour", /\b(labou?r (short|shortage|not|absent|less|issue|problem)|manpower|workers? (not|absent|left|short|less)|no workers|strike|mazdoor|majdoor|karigar|did not come|didn'?t come|nahi aay?e|absent)\b/i,
     "Ask the contractor for a written manpower plan, hold back part of the payment against it, and line up a back-up crew.", "Projects", "Medium"],
-  ["Material", /\b(shortage|out of stock|not available|unavailable|not delivered|delivery (delay\w*|pending|late)|material (short|not|pending|delay\w*|late)|stock (over|finished)|khatam|nahi mila)\b/i,
+  ["Material", /\b(shortage|out of stock|(material|cement|steel|sand|stock|item)s? (not available|unavailable)|not delivered|delivery (delay\w*|pending|late)|material (short|not|pending|delay\w*|late)|stock (over|finished)|khatam|nahi mila)\b/i,
     "Confirm a firm delivery date in writing, order the long-lead items now, and identify an alternative supplier.", "Purchase", "Medium"],
   ["Utilities", /\b(power cut|no power|no electricity|light (nahi|gayi|cut)|bijli|power (failure|off|issue)|water supply|no water|pani nahi|dg (not|issue|problem|fail\w*))\b/i,
     "Arrange back-up power (DG) or water tanker for critical work, and raise a complaint with the utility.", "Electrical", "Medium"],
@@ -92,7 +92,14 @@ router.post("/sync", async (req, res) => {
     const space = sync.photoSpaceId || DEFAULT_SPACE;
 
     const doc = await Project.findById(PROJECT_ID, { "state.chatRisks": 1 }).lean();
-    const existing = (doc && doc.state && doc.state.chatRisks) || [];
+    let existing = (doc && doc.state && doc.state.chatRisks) || [];
+    // Records still waiting for review are re-tested with the current rules: ones that no
+    // longer read like a risk are dropped. Anything added or dismissed is left as it is.
+    const prune = existing.filter((r) => (r.status || "new") === "new" && !classify(r.text)).map((r) => r.id);
+    if (prune.length) {
+      await Project.updateOne({ _id: PROJECT_ID }, { $pull: { "state.chatRisks": { id: { $in: prune } } } });
+      existing = existing.filter((r) => !prune.includes(r.id));
+    }
     const have = new Set(existing.map((r) => r.id));
     const since = sync.risksSyncedUntil
       ? new Date(new Date(sync.risksSyncedUntil).getTime() - OVERLAP_MS)
@@ -135,7 +142,7 @@ router.post("/sync", async (req, res) => {
     if (newest) update.risksSyncedUntil = newest;
     await ChatSync.updateOne({ _id: SYNC_ID }, { $set: update });
 
-    res.json({ added, scanned, since: since.toISOString() });
+    res.json({ added, removed: prune.length, scanned, since: since.toISOString() });
   } catch (err) {
     if (err.code === "NOT_CONNECTED") return res.status(409).json({ error: "Google is not connected yet — an admin must click Reconnect Google once" });
     const detail = (err.response && err.response.data && err.response.data.error && err.response.data.error.message) || err.message;
